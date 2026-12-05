@@ -7,6 +7,10 @@ def seed(conn):
         "ON CONFLICT DO NOTHING"
     )
     conn.execute("INSERT INTO bay_mounts VALUES('BAY-A01','MARK-OLD','CLIP-OLD') ON CONFLICT DO NOTHING")
+    conn.execute(
+        "INSERT INTO material_rolls(code,pattern,total_mm,remaining_mm) "
+        "VALUES('ROLL-MINT','菱形压纹',2400,2400) ON CONFLICT DO NOTHING"
+    )
     with conn.cursor() as cursor:
         corpus = []
         for n in range(72):

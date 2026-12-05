@@ -20,3 +20,16 @@ docker compose down -v --remove-orphans
 6. 11:05 管理员核对旧牌取下，登记 `CLIP-NEW` 与 `WIT-014`，事务内旧牌退出，新牌唯一占槽。
 
 ReliefF 对四列分别按训练范围缩放，按查询样本的五个同类近邻与五个异类近邻的平均位差估计权重。候选只使用正权特征做五近邻参考表决，成功率至少 0.6 才进入实际试读签装。凭据关联原训练摘要和实际印片。同一槽位通过 PostgreSQL 行锁串行落位。印片枚举在迁移 010 和 `domain/designs.py`，读样条件和分组记在迁移 020 及 `domain/site_reads.py`。演示作物和读者数据均为合成。许可证见 LICENSE。
+
+## 共用一卷压纹料的返印领料
+
+返印批牌共用一卷压纹料。`POST /material-rolls` 由管理员登记卷号、压纹花样与总长；`GET /material-rolls` 查余量。领料单 `POST /materials` 一次收多个批号，每个批号给若干备选试片及各自需要的用料毫米数：
+
+- **筛**：每张试片当场按校准读样做一次 ReliefF 表决，结果冻结为 `marker_screenings`。**没过原门槛 0.6 的试片不发料**，其批号只能等；同一用料单里每批至多选一种试片（`UNIQUE(requisition, batch)`），每张试片也只出现一次。
+- **想多批有牌用**：卷上余量有限时，按「最省料者先排」把余量分给尽量多的批号；最好表决的试片放不下时，退而选同批能放下的次优试片，并在 `reason` 里写明「最好的 X 要多少毫米，当时只剩多少」。
+- **怕刚过线认不出**：表决落在 0.6–0.7 之间的「刚过线」批号仍发料，但 `requisition_lines.door_check` 记为 true，`reason` 提示到门口实读确认后才能挂牌。
+- **料单取舍理由**：`requisition_lines` 逐批写 `outcome`（`selected`/`waiting`）、`reason_code` 与中文 `reason`；`requisition_candidates` 逐张试片写 `vote`、`margin`、`eligible`、`chosen` 和未选原因（`below_threshold`/`did_not_fit`/`lower_vote`/`lower_vote_and_longer`/`batch_in_use`/`insufficient_material`）。等料批号在 `GET /materials/{id}` 的 `summary.waiting_batches` 可直接列出。
+- **两班同时提交**：`POST /materials` 先对同名批号取事务咨询锁，再锁卷行、在锁内重读余量后分配，因此两单用料之和不会超过卷上余量；同一批号同时只能被一张存续料单占用（`batch_material_allocations`），另一单该批号记为 `batch_in_use`。同一 `registration` 重试返回原料单（`replayed: true`），改了内容再用同一登记号则 409。
+- **撤单与重试**：`POST /materials/{id}/cuts` 登记已裁长度；`POST /materials/{id}/cancel` 只退未裁部分（`issued_mm - 已裁`）回卷上余量，并释放该料单占用的批号。撤单凭据每单一行（`requisition_cancellations`），断线重试返回原退款（`replayed: true`），不会重复加回卷上余量。
+
+迁移 040 建卷、料单、逐批/逐试片行、裁切与撤单记录；领域逻辑在 `domain/materials.py` 与 `domain/material_routes.py`。
